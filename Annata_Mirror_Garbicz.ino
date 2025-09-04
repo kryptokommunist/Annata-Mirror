@@ -11,7 +11,7 @@ void IRAM_ATTR readEncoderISR();
 #define LED_PIN 16        // ESP32 pin connected to WS2812B
 #define NUM_LEDS 630      // Number of LEDs in the strip
 #define MIRROR_MIDDLE 313 // Middle point for left/right LED split
-#define MAX_BRIGHTNESS 90  // Maximum brightness value
+#define MAX_BRIGHTNESS 60  // Maximum brightness value
 #define ROTARY_BOUNDARY 700
 #define MODE_RESET_TIMEOUT 180000 // 3 minutes in milliseconds
 
@@ -87,6 +87,7 @@ Modes prevMode = Animation;
 
 // Global variable for last button press or encoder rotation time
 static unsigned long lastTimePressed = 0;
+static unsigned long lastModeReset = 0; // Track when mode was last reset
 
 void setup() {
   Serial.begin(115200);
@@ -131,6 +132,10 @@ void setup() {
   rotaryEncoder.setAcceleration(250);
 
   initStripeProperties();
+  
+  // Initialize timing variables
+  lastTimePressed = millis();
+  lastModeReset = millis();
 }
 
 void loop() {
@@ -139,21 +144,25 @@ void loop() {
 
   // Check for mode or pulse delay reset after 3 minutes of no button/encoder input
   if (millis() - lastTimePressed >= MODE_RESET_TIMEOUT) {
-    if (mode != DistanceFadePrimary) {
-      Serial.println("Reset to DistanceFadePrimary due to 3-minute inactivity");
-      mode = DistanceFadePrimary;
-      prevMode = Animation; // Force mode initialization
-      // Reset pulse state properly to avoid race conditions
-      pulsing = false;
-      pulse_step = 0;
-      pulse_count = 0;
-      strip.clear();
-      strip.show();
-    }
-    // Reset pulse delay in DistanceFadePrimary
-    if (pulseDelay != 5) {
-      pulseDelay = 5; // Reset pulse delay to 5ms
-      Serial.println("Pulse delay reset to 5ms in DistanceFadePrimary");
+    // Only reset once per timeout period to prevent rapid resets
+    if (millis() - lastModeReset >= MODE_RESET_TIMEOUT) {
+      if (mode != DistanceFadePrimary) {
+        Serial.println("Reset to DistanceFadePrimary due to 3-minute inactivity");
+        mode = DistanceFadePrimary;
+        prevMode = Animation; // Force mode initialization
+        // Reset pulse state properly to avoid race conditions
+        pulsing = false;
+        pulse_step = 0;
+        pulse_count = 0;
+        strip.clear();
+        strip.show();
+        lastModeReset = millis();
+      }
+      // Reset pulse delay in DistanceFadePrimary
+      if (pulseDelay != 5) {
+        pulseDelay = 5; // Reset pulse delay to 5ms
+        Serial.println("Pulse delay reset to 5ms in DistanceFadePrimary");
+      }
     }
   }
 
@@ -185,70 +194,76 @@ void loop() {
   smooth_distance1 = filter_distance(smooth_distance1, dist1);
   smooth_distance2 = filter_distance(smooth_distance2, dist2);
 
-  if (pulsing) {
-    update_pulse_animation();
-  } else {
-    switch (mode) {
-      case DistanceFadePrimary:
-        if (prevMode != DistanceFadePrimary) {
-          prevMode = DistanceFadePrimary;
-          pulseDelay = 5; // Ensure default pulse delay on mode entry
-          pulsing = false; // Start in non-pulsing state to avoid race condition
-          pulse_step = 0;
-          pulse_count = 0;
-          strip.clear();
-          strip.show();
-          Serial.println("Entered DistanceFadePrimary, pulse delay set to 5ms");
-        }
-        if (!pulsing) {
-          if (!is_valid_distance(smooth_distance1) && !is_valid_distance(smooth_distance2)) {
-            pulsing = true;
-            pulse_step = 0;
-            pulse_count = 0;
-            last_pulse_time = millis();
-          } else {
-            distance_fade_primary();
-          }
-        }
-        break;
-      case FlowingStripes:
-        if (prevMode != FlowingStripes) {
-          prevMode = FlowingStripes;
-          initStripeProperties();
-          pulsing = true;
-          pulse_step = 0;
-          pulse_count = 0;
-          last_pulse_time = millis();
-        }
-        if (!pulsing) {
-          flowingStripes();
-        }
-        break;
-      case Rainbow:
-        if (prevMode != Rainbow) {
-          prevMode = Rainbow;
-          pulsing = true;
-          pulse_step = 0;
-          pulse_count = 0;
-          last_pulse_time = millis();
-        }
-        if (!pulsing) {
-          rainbow();
-        }
-        break;
-      case Animation:
-        if (prevMode != Animation) {
-          prevMode = Animation;
-          pulsing = true;
-          pulse_step = 0;
-          pulse_count = 0;
-          last_pulse_time = millis();
-        }
-        if (!pulsing) {
-          theaterChaseRainbow(rotaryEncoder.readEncoder());
-        }
-        break;
-    }
+  // Handle mode transitions and animations
+  switch (mode) {
+    case DistanceFadePrimary:
+      if (prevMode != DistanceFadePrimary) {
+        prevMode = DistanceFadePrimary;
+        pulseDelay = 5; // Ensure default pulse delay on mode entry
+        pulsing = false; // Start in non-pulsing state to avoid race condition
+        pulse_step = 0;
+        pulse_count = 0;
+        strip.clear();
+        strip.show();
+        Serial.println("Entered DistanceFadePrimary, pulse delay set to 5ms");
+      }
+      
+      // Check if we should start pulsing
+      if (!pulsing && !is_valid_distance(smooth_distance1) && !is_valid_distance(smooth_distance2)) {
+        pulsing = true;
+        pulse_step = 0;
+        pulse_count = 0;
+        last_pulse_time = millis();
+        Serial.println("Starting pulse animation - no valid distance detected");
+      }
+      
+      // Handle current state
+      if (pulsing) {
+        update_pulse_animation();
+      } else {
+        distance_fade_primary();
+      }
+      break;
+      
+    case FlowingStripes:
+      if (prevMode != FlowingStripes) {
+        prevMode = FlowingStripes;
+        initStripeProperties();
+        pulsing = false; // Don't start with pulse animation
+        pulse_step = 0;
+        pulse_count = 0;
+        strip.clear();
+        strip.show();
+        Serial.println("Entered FlowingStripes mode");
+      }
+      flowingStripes();
+      break;
+      
+    case Rainbow:
+      if (prevMode != Rainbow) {
+        prevMode = Rainbow;
+        pulsing = false; // Don't start with pulse animation
+        pulse_step = 0;
+        pulse_count = 0;
+        strip.clear();
+        strip.show();
+        Serial.println("Entered Rainbow mode");
+      }
+      rainbow();
+      break;
+      
+    case Animation:
+      if (prevMode != Animation) {
+        prevMode = Animation;
+        pulsing = false; // Don't start with pulse animation
+        pulse_step = 0;
+        pulse_count = 0;
+        strip.clear();
+        strip.show();
+        Serial.println("Entered Animation mode");
+      }
+      theaterChaseRainbow(rotaryEncoder.readEncoder());
+      break;
   }
 }
 
@@ -261,11 +276,13 @@ float filter_distance(float smoothed, int raw) {
   
   raw = constrain(raw, MIN_VALID_DIST, MAX_VALID_DIST);
   
-  if (abs(smoothed - raw) > 200 && smoothed != 0.0) {
-    return raw;
+  // More aggressive outlier rejection to prevent jumpy data from causing strobing
+  if (abs(smoothed - raw) > 150 && smoothed != 0.0) {
+    // If the change is too large, use a more conservative approach
+    return smoothed * 0.95 + raw * 0.05; // Very slow adaptation
   }
   
-  // Normal filtering with more smoothing
+  // Normal filtering with more smoothing for stability
   return FILTER_ALPHA * raw + (1.0 - FILTER_ALPHA) * smoothed;
 }
 
@@ -281,11 +298,15 @@ bool is_valid_distance(float distance) {
 void distance_fade_primary() {
   static float last_left_brightness = -1, last_right_brightness = -1;
   static unsigned long last_update_time = 0;
+  static unsigned long last_valid_distance_time = 0;
   int distance = MAX_VALID_DIST;
   int primary = smooth_distance1;
   int secondary = smooth_distance2;
 
-  if (is_valid_distance(secondary)) {
+  // Use the first valid distance we find
+  if (is_valid_distance(primary)) {
+    distance = primary;
+  } else if (is_valid_distance(secondary)) {
     distance = secondary;
   }
 
@@ -294,24 +315,33 @@ void distance_fade_primary() {
   float left_brightness = (mapped_dist + 100) / 200.0 * MAX_BRIGHTNESS;
   float right_brightness = (-mapped_dist + 100) / 200.0 * MAX_BRIGHTNESS;
 
-  if (left_brightness < 1.0) left_brightness = 0;
-  if (right_brightness < 1.0) right_brightness = 0;
+  // Ensure brightness values are within valid range
+  left_brightness = constrain(left_brightness, 0, MAX_BRIGHTNESS);
+  right_brightness = constrain(right_brightness, 0, MAX_BRIGHTNESS);
 
   // Add minimum update interval to prevent strobing
-  if (millis() - last_update_time < 20) return; // Minimum 20ms between updates
+  if (millis() - last_update_time < 30) return; // Increased to 30ms between updates
 
-  if (abs(left_brightness - last_left_brightness) > 1 || abs(right_brightness - last_right_brightness) > 1) {
+  // Only update if there's a significant change or if we haven't updated recently
+  bool should_update = false;
+  if (abs(left_brightness - last_left_brightness) > 2 || abs(right_brightness - last_right_brightness) > 2) {
+    should_update = true;
+  } else if (millis() - last_update_time > 100) { // Force update every 100ms
+    should_update = true;
+  }
+
+  if (should_update) {
     for (int i = 0; i < MIRROR_MIDDLE; i++) {
       strip.setPixelColor(i,
                           left_brightness * 255.0 / MAX_BRIGHTNESS, // Red
-                          left_brightness * 215.0 / MAX_BRIGHTNESS, // Green
-                          left_brightness * 50.0 / MAX_BRIGHTNESS); // Blue
+                          left_brightness * 235.0 / MAX_BRIGHTNESS, // Green (increased from 215)
+                          left_brightness * 30.0 / MAX_BRIGHTNESS); // Blue (reduced from 50)
     }
     for (int i = MIRROR_MIDDLE; i < NUM_LEDS; i++) {
       strip.setPixelColor(i,
                           right_brightness * 255.0 / MAX_BRIGHTNESS, // Red
-                          right_brightness * 215.0 / MAX_BRIGHTNESS, // Green
-                          right_brightness * 50.0 / MAX_BRIGHTNESS); // Blue
+                          right_brightness * 235.0 / MAX_BRIGHTNESS, // Green (increased from 215)
+                          right_brightness * 30.0 / MAX_BRIGHTNESS); // Blue (reduced from 50)
     }
     strip.show();
     last_left_brightness = left_brightness;
@@ -336,17 +366,21 @@ void update_pulse_animation() {
   float left_brightness = (mapped_dist + 100) / 200.0 * MAX_BRIGHTNESS;
   float right_brightness = (-mapped_dist + 100) / 200.0 * MAX_BRIGHTNESS;
 
+  // Ensure brightness values are within valid range
+  left_brightness = constrain(left_brightness, 0, MAX_BRIGHTNESS);
+  right_brightness = constrain(right_brightness, 0, MAX_BRIGHTNESS);
+
   for (int i = 0; i < MIRROR_MIDDLE; i++) {
     strip.setPixelColor(i,
                         left_brightness * 255.0 / MAX_BRIGHTNESS,
-                        left_brightness * 215.0 / MAX_BRIGHTNESS,
-                        left_brightness * 50.0 / MAX_BRIGHTNESS);
+                        left_brightness * 235.0 / MAX_BRIGHTNESS, // Green (increased from 215)
+                        left_brightness * 30.0 / MAX_BRIGHTNESS); // Blue (reduced from 50)
   }
   for (int i = MIRROR_MIDDLE; i < NUM_LEDS; i++) {
     strip.setPixelColor(i,
                         right_brightness * 255.0 / MAX_BRIGHTNESS,
-                        right_brightness * 215.0 / MAX_BRIGHTNESS,
-                        right_brightness * 50.0 / MAX_BRIGHTNESS);
+                        right_brightness * 235.0 / MAX_BRIGHTNESS, // Green (increased from 215)
+                        right_brightness * 30.0 / MAX_BRIGHTNESS); // Blue (reduced from 50)
   }
   strip.show();
 
@@ -358,6 +392,7 @@ void update_pulse_animation() {
       pulsing = false;
       strip.clear();
       strip.show();
+      Serial.println("Pulse animation completed");
     }
   }
 }
@@ -524,10 +559,16 @@ void rotary_onButtonClick() {
     mode = DistanceFadePrimary;
   }
 
+  // Reset all animation states to prevent race conditions
   pulsing = false;
   pulse_step = 0;
   pulse_count = 0;
   rainbow_firstPixelHue = 0;
+  
+  // Clear the strip immediately to prevent visual artifacts
+  strip.clear();
+  strip.show();
+  
   if (mode == DistanceFadePrimary) {
     pulseDelay = 5; // Reset pulse delay on manual entry to DistanceFadePrimary
     Serial.println("Pulse delay set to 5ms on manual entry to DistanceFadePrimary");
