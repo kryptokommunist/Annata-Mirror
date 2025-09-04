@@ -11,17 +11,17 @@ void IRAM_ATTR readEncoderISR();
 #define LED_PIN 16        // ESP32 pin connected to WS2812B
 #define NUM_LEDS 630      // Number of LEDs in the strip
 #define MIRROR_MIDDLE 313 // Middle point for left/right LED split
-#define MAX_BRIGHTNESS 60  // Maximum brightness value
+#define MAX_BRIGHTNESS 40  // Maximum brightness value
 #define ROTARY_BOUNDARY 700
-#define MODE_RESET_TIMEOUT 180000 // 3 minutes in milliseconds
+#define MODE_RESET_TIMEOUT 120000 // 3 minutes in milliseconds
 
 // Sensor pins and configuration
 #define SENSOR1_XSHUT 19  // XSHUT pin for sensor 1
 #define SENSOR2_XSHUT 18  // XSHUT pin for sensor 2
 #define MIN_VALID_DIST 70  // Minimum valid distance (mm)
 #define MIN_ACTIVE_DIST 40
-#define MAX_VALID_DIST 240
-#define MAX_ACTIVE_DIST (MAX_VALID_DIST + 200)
+#define MAX_VALID_DIST 500
+#define MAX_ACTIVE_DIST (MAX_VALID_DIST + 500)
 
 // Pulse animation settings
 #define PULSE_STEPS 256
@@ -422,7 +422,7 @@ void distance_fade_primary() {
 
   // Use the first valid distance we find
   if (is_valid_distance(primary)) {
-    distance = primary;
+    distance = MAX_VALID_DIST - primary;
     if (DEBUG_BRIGHTNESS) DEBUG_PRINTLN("DEBUG: Using primary sensor (S1)");
   } else if (is_valid_distance(secondary)) {
     distance = secondary;
