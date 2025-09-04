@@ -30,6 +30,19 @@ void IRAM_ATTR readEncoderISR();
 // Smoothing filter constant
 #define FILTER_ALPHA 0.8
 
+// Debug configuration
+#define DEBUG_ENABLED true  // Set to false to disable all debug output
+#define DEBUG_SENSOR_DATA true  // Debug sensor readings and filtering
+#define DEBUG_MODE_CHANGES true  // Debug mode transitions
+#define DEBUG_BRIGHTNESS true  // Debug brightness calculations
+#define DEBUG_TIMING true  // Debug timing and performance
+#define DEBUG_PULSE true  // Debug pulse animation state
+
+// Debug output macros
+#define DEBUG_PRINT(x) if(DEBUG_ENABLED) Serial.print(x)
+#define DEBUG_PRINTLN(x) if(DEBUG_ENABLED) Serial.println(x)
+#define DEBUG_PRINTF(fmt, ...) if(DEBUG_ENABLED) Serial.printf(fmt, __VA_ARGS__)
+
 // Flowing Stripes settings
 #define MAX_STRIPES 15
 #define MIN_STRIPE_WIDTH 3
@@ -109,8 +122,10 @@ void setup() {
     Serial.println("Sensor 1 ready at 0x30");
     sensor1_active = true;
     sensor1.setMeasurementTimingBudgetMicroSeconds(20000);
+    DEBUG_PRINTLN("DEBUG: Sensor 1 initialized successfully");
   } else {
     Serial.println("Sensor 1 not found");
+    DEBUG_PRINTLN("DEBUG: Sensor 1 initialization failed");
   }
 
   digitalWrite(SENSOR2_XSHUT, HIGH);
@@ -119,8 +134,10 @@ void setup() {
     Serial.println("Sensor 2 ready at 0x31");
     sensor2_active = true;
     sensor2.setMeasurementTimingBudgetMicroSeconds(20000);
+    DEBUG_PRINTLN("DEBUG: Sensor 2 initialized successfully");
   } else {
     Serial.println("Sensor 2 not found");
+    DEBUG_PRINTLN("DEBUG: Sensor 2 initialization failed");
   }
 
   esp_task_wdt_init(5, true);
@@ -175,9 +192,16 @@ void loop() {
     if (millis() - start_time > 30) {
       Serial.println("Sensor 1 timeout");
       sensor1_active = false; // Mark sensor as inactive on timeout
+      DEBUG_PRINTLN("DEBUG: Sensor 1 marked inactive due to timeout");
     } else {
       dist1 = (measure1.RangeStatus != 4) ? measure1.RangeMilliMeter : -1;
+      if (DEBUG_SENSOR_DATA) {
+        DEBUG_PRINTF("DEBUG: Sensor 1 - Raw: %d, Status: %d, Active: %s\n", 
+                    measure1.RangeMilliMeter, measure1.RangeStatus, sensor1_active ? "true" : "false");
+      }
     }
+  } else if (DEBUG_SENSOR_DATA) {
+    DEBUG_PRINTLN("DEBUG: Sensor 1 is inactive");
   }
 
   if (sensor2_active) {
@@ -186,13 +210,27 @@ void loop() {
     if (millis() - start_time > 30) {
       Serial.println("Sensor 2 timeout");
       sensor2_active = false; // Mark sensor as inactive on timeout
+      DEBUG_PRINTLN("DEBUG: Sensor 2 marked inactive due to timeout");
     } else {
       dist2 = (measure2.RangeStatus != 4) ? measure2.RangeMilliMeter : -1;
+      if (DEBUG_SENSOR_DATA) {
+        DEBUG_PRINTF("DEBUG: Sensor 2 - Raw: %d, Status: %d, Active: %s\n", 
+                    measure2.RangeMilliMeter, measure2.RangeStatus, sensor2_active ? "true" : "false");
+      }
     }
+  } else if (DEBUG_SENSOR_DATA) {
+    DEBUG_PRINTLN("DEBUG: Sensor 2 is inactive");
   }
 
   smooth_distance1 = filter_distance(smooth_distance1, dist1);
   smooth_distance2 = filter_distance(smooth_distance2, dist2);
+
+  if (DEBUG_SENSOR_DATA) {
+    DEBUG_PRINTF("DEBUG: Filtered distances - S1: %.1f, S2: %.1f\n", smooth_distance1, smooth_distance2);
+    DEBUG_PRINTF("DEBUG: Valid distances - S1: %s, S2: %s\n", 
+                is_valid_distance(smooth_distance1) ? "true" : "false",
+                is_valid_distance(smooth_distance2) ? "true" : "false");
+  }
 
   // Handle mode transitions and animations
   switch (mode) {
@@ -215,10 +253,15 @@ void loop() {
         pulse_count = 0;
         last_pulse_time = millis();
         Serial.println("Starting pulse animation - no valid distance detected");
+        DEBUG_PRINTLN("DEBUG: Starting pulse animation - both sensors invalid");
       }
       
       // Handle current state
       if (pulsing) {
+        if (DEBUG_PULSE) {
+          DEBUG_PRINTF("DEBUG: Pulse state - step: %d, count: %d, delay: %d\n", 
+                      pulse_step, pulse_count, pulseDelay);
+        }
         update_pulse_animation();
       } else {
         distance_fade_primary();
@@ -306,8 +349,12 @@ void distance_fade_primary() {
   // Use the first valid distance we find
   if (is_valid_distance(primary)) {
     distance = primary;
+    if (DEBUG_BRIGHTNESS) DEBUG_PRINTLN("DEBUG: Using primary sensor (S1)");
   } else if (is_valid_distance(secondary)) {
     distance = secondary;
+    if (DEBUG_BRIGHTNESS) DEBUG_PRINTLN("DEBUG: Using secondary sensor (S2)");
+  } else {
+    if (DEBUG_BRIGHTNESS) DEBUG_PRINTLN("DEBUG: No valid distance, using default");
   }
 
   int mapped_dist = map(distance, MIN_VALID_DIST, MAX_VALID_DIST, -100, 100);
@@ -319,6 +366,11 @@ void distance_fade_primary() {
   left_brightness = constrain(left_brightness, 0, MAX_BRIGHTNESS);
   right_brightness = constrain(right_brightness, 0, MAX_BRIGHTNESS);
 
+  if (DEBUG_BRIGHTNESS) {
+    DEBUG_PRINTF("DEBUG: Distance: %d, Mapped: %d, Left: %.1f, Right: %.1f\n", 
+                distance, mapped_dist, left_brightness, right_brightness);
+  }
+
   // Add minimum update interval to prevent strobing
   if (millis() - last_update_time < 30) return; // Increased to 30ms between updates
 
@@ -326,11 +378,16 @@ void distance_fade_primary() {
   bool should_update = false;
   if (abs(left_brightness - last_left_brightness) > 2 || abs(right_brightness - last_right_brightness) > 2) {
     should_update = true;
+    if (DEBUG_BRIGHTNESS) DEBUG_PRINTLN("DEBUG: Update triggered by brightness change");
   } else if (millis() - last_update_time > 100) { // Force update every 100ms
     should_update = true;
+    if (DEBUG_BRIGHTNESS) DEBUG_PRINTLN("DEBUG: Update triggered by time interval");
   }
 
   if (should_update) {
+    if (DEBUG_TIMING) {
+      DEBUG_PRINTF("DEBUG: Updating LEDs - Time since last: %lu ms\n", millis() - last_update_time);
+    }
     for (int i = 0; i < MIRROR_MIDDLE; i++) {
       strip.setPixelColor(i,
                           left_brightness * 255.0 / MAX_BRIGHTNESS, // Red
@@ -393,6 +450,9 @@ void update_pulse_animation() {
       strip.clear();
       strip.show();
       Serial.println("Pulse animation completed");
+      DEBUG_PRINTLN("DEBUG: Pulse animation completed, returning to normal mode");
+    } else {
+      DEBUG_PRINTF("DEBUG: Pulse cycle %d completed\n", pulse_count);
     }
   }
 }
@@ -574,6 +634,10 @@ void rotary_onButtonClick() {
     Serial.println("Pulse delay set to 5ms on manual entry to DistanceFadePrimary");
   }
 
+  if (DEBUG_MODE_CHANGES) {
+    DEBUG_PRINTF("DEBUG: Mode changed to: %d\n", mode);
+  }
+
   Serial.print("Mode switched to: ");
   switch (mode) {
     case DistanceFadePrimary: Serial.println("DistanceFadePrimary"); break;
@@ -595,14 +659,23 @@ void rotary_loop() {
       pulseDelay = map(value, 0, ROTARY_BOUNDARY, 20, 1); // Map to 1ms (fast) to 20ms (slow)
       Serial.print("Pulse speed (delay ms): ");
       Serial.println(pulseDelay);
+      if (DEBUG_TIMING) {
+        DEBUG_PRINTF("DEBUG: Pulse delay changed to: %d ms\n", pulseDelay);
+      }
     } else if (mode == FlowingStripes) {
       stripeSpeed = map(value, 0, ROTARY_BOUNDARY, 20, 1);
       Serial.print("FlowingStripes speed: ");
       Serial.println(stripeSpeed);
+      if (DEBUG_TIMING) {
+        DEBUG_PRINTF("DEBUG: Stripe speed changed to: %d\n", stripeSpeed);
+      }
     } else if (mode == Rainbow) {
       int rainbowDelay = map(value, 0, ROTARY_BOUNDARY, 50, 5);
       Serial.print("Rainbow speed: ");
       Serial.println(rainbowDelay);
+      if (DEBUG_TIMING) {
+        DEBUG_PRINTF("DEBUG: Rainbow delay changed to: %d ms\n", rainbowDelay);
+      }
     }
   }
   if (rotaryEncoder.isEncoderButtonClicked()) {
