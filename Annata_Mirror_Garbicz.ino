@@ -188,7 +188,13 @@ void setup() {
     DEBUG_PRINTLN("DEBUG: Sensor 2 initialization failed");
   }
 
-  esp_task_wdt_init(5, true);
+  // Initialize watchdog timer with new API
+  esp_task_wdt_config_t wdt_config = {
+    .timeout_ms = 5000,
+    .idle_core_mask = (1 << portNUM_PROCESSORS) - 1,
+    .trigger_panic = true
+  };
+  esp_task_wdt_init(&wdt_config);
   esp_task_wdt_add(NULL);
 
   rotaryEncoder.begin();
