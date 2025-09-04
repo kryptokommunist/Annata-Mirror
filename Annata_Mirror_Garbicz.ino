@@ -43,6 +43,17 @@ void IRAM_ATTR readEncoderISR();
 #define DEBUG_PRINTLN(x) if(DEBUG_ENABLED) Serial.println(x)
 #define DEBUG_PRINTF(fmt, ...) if(DEBUG_ENABLED) Serial.printf(fmt, __VA_ARGS__)
 
+// Mode configuration - set to true to enable, false to disable
+#define ENABLE_DISTANCE_FADE_PRIMARY true
+#define ENABLE_FLOWING_STRIPES true
+#define ENABLE_RAINBOW true
+#define ENABLE_ANIMATION true
+
+// Validate mode configuration
+#if !ENABLE_DISTANCE_FADE_PRIMARY && !ENABLE_FLOWING_STRIPES && !ENABLE_RAINBOW && !ENABLE_ANIMATION
+#error "At least one mode must be enabled!"
+#endif
+
 // Flowing Stripes settings
 #define MAX_STRIPES 15
 #define MIN_STRIPE_WIDTH 3
@@ -93,10 +104,47 @@ unsigned long previousMillisFlowingStripes = 0;
 unsigned long previousMillisRainbow = 0;
 int rainbow_firstPixelHue = 0;
 
-// Modes
-enum Modes {DistanceFadePrimary, FlowingStripes, Rainbow, Animation};
-Modes mode = DistanceFadePrimary;
-Modes prevMode = Animation;
+// Modes - dynamically created based on enabled modes
+enum Modes {
+#if ENABLE_DISTANCE_FADE_PRIMARY
+  DistanceFadePrimary,
+#endif
+#if ENABLE_FLOWING_STRIPES
+  FlowingStripes,
+#endif
+#if ENABLE_RAINBOW
+  Rainbow,
+#endif
+#if ENABLE_ANIMATION
+  Animation,
+#endif
+  // Keep track of total modes for bounds checking
+  MODE_COUNT
+};
+
+// Calculate the first and last mode indices for initialization
+#if ENABLE_DISTANCE_FADE_PRIMARY
+  #define FIRST_MODE DistanceFadePrimary
+#elif ENABLE_FLOWING_STRIPES
+  #define FIRST_MODE FlowingStripes
+#elif ENABLE_RAINBOW
+  #define FIRST_MODE Rainbow
+#elif ENABLE_ANIMATION
+  #define FIRST_MODE Animation
+#endif
+
+#if ENABLE_ANIMATION
+  #define LAST_MODE Animation
+#elif ENABLE_RAINBOW
+  #define LAST_MODE Rainbow
+#elif ENABLE_FLOWING_STRIPES
+  #define LAST_MODE FlowingStripes
+#elif ENABLE_DISTANCE_FADE_PRIMARY
+  #define LAST_MODE DistanceFadePrimary
+#endif
+
+Modes mode = FIRST_MODE;
+Modes prevMode = LAST_MODE;
 
 // Global variable for last button press or encoder rotation time
 static unsigned long lastTimePressed = 0;
@@ -163,10 +211,20 @@ void loop() {
   if (millis() - lastTimePressed >= MODE_RESET_TIMEOUT) {
     // Only reset once per timeout period to prevent rapid resets
     if (millis() - lastModeReset >= MODE_RESET_TIMEOUT) {
-      if (mode != DistanceFadePrimary) {
-        Serial.println("Reset to DistanceFadePrimary due to 3-minute inactivity");
-        mode = DistanceFadePrimary;
-        prevMode = Animation; // Force mode initialization
+      if (mode != FIRST_MODE) {
+        Serial.printf("Reset to %s due to 3-minute inactivity\n", 
+#if ENABLE_DISTANCE_FADE_PRIMARY
+                    "DistanceFadePrimary"
+#elif ENABLE_FLOWING_STRIPES
+                    "FlowingStripes"
+#elif ENABLE_RAINBOW
+                    "Rainbow"
+#elif ENABLE_ANIMATION
+                    "Animation"
+#endif
+                    );
+        mode = FIRST_MODE;
+        prevMode = LAST_MODE; // Force mode initialization
         // Reset pulse state properly to avoid race conditions
         pulsing = false;
         pulse_step = 0;
@@ -176,10 +234,12 @@ void loop() {
         lastModeReset = millis();
       }
       // Reset pulse delay in DistanceFadePrimary
+#if ENABLE_DISTANCE_FADE_PRIMARY
       if (pulseDelay != 5) {
         pulseDelay = 5; // Reset pulse delay to 5ms
         Serial.println("Pulse delay reset to 5ms in DistanceFadePrimary");
       }
+#endif
     }
   }
 
@@ -234,6 +294,7 @@ void loop() {
 
   // Handle mode transitions and animations
   switch (mode) {
+#if ENABLE_DISTANCE_FADE_PRIMARY
     case DistanceFadePrimary:
       if (prevMode != DistanceFadePrimary) {
         prevMode = DistanceFadePrimary;
@@ -267,7 +328,9 @@ void loop() {
         distance_fade_primary();
       }
       break;
+#endif
       
+#if ENABLE_FLOWING_STRIPES
     case FlowingStripes:
       if (prevMode != FlowingStripes) {
         prevMode = FlowingStripes;
@@ -281,7 +344,9 @@ void loop() {
       }
       flowingStripes();
       break;
+#endif
       
+#if ENABLE_RAINBOW
     case Rainbow:
       if (prevMode != Rainbow) {
         prevMode = Rainbow;
@@ -294,7 +359,9 @@ void loop() {
       }
       rainbow();
       break;
+#endif
       
+#if ENABLE_ANIMATION
     case Animation:
       if (prevMode != Animation) {
         prevMode = Animation;
@@ -307,6 +374,7 @@ void loop() {
       }
       theaterChaseRainbow(rotaryEncoder.readEncoder());
       break;
+#endif
   }
 }
 
@@ -615,8 +683,10 @@ void rotary_onButtonClick() {
 
   // Cycle to the next mode
   mode = Modes(mode + 1);
-  if (mode > Animation) {
-    mode = DistanceFadePrimary;
+  
+  // Wrap around to first enabled mode
+  if (mode >= MODE_COUNT) {
+    mode = FIRST_MODE;
   }
 
   // Reset all animation states to prevent race conditions
@@ -629,10 +699,12 @@ void rotary_onButtonClick() {
   strip.clear();
   strip.show();
   
+#if ENABLE_DISTANCE_FADE_PRIMARY
   if (mode == DistanceFadePrimary) {
     pulseDelay = 5; // Reset pulse delay on manual entry to DistanceFadePrimary
     Serial.println("Pulse delay set to 5ms on manual entry to DistanceFadePrimary");
   }
+#endif
 
   if (DEBUG_MODE_CHANGES) {
     DEBUG_PRINTF("DEBUG: Mode changed to: %d\n", mode);
@@ -640,10 +712,18 @@ void rotary_onButtonClick() {
 
   Serial.print("Mode switched to: ");
   switch (mode) {
+#if ENABLE_DISTANCE_FADE_PRIMARY
     case DistanceFadePrimary: Serial.println("DistanceFadePrimary"); break;
+#endif
+#if ENABLE_FLOWING_STRIPES
     case FlowingStripes: Serial.println("FlowingStripes"); break;
+#endif
+#if ENABLE_RAINBOW
     case Rainbow: Serial.println("Rainbow"); break;
+#endif
+#if ENABLE_ANIMATION
     case Animation: Serial.println("Animation"); break;
+#endif
   }
 }
 
@@ -655,6 +735,7 @@ void rotary_loop() {
     Serial.println(value);
 
     // Update mode-specific parameters based on encoder value
+#if ENABLE_DISTANCE_FADE_PRIMARY
     if (mode == DistanceFadePrimary) {
       pulseDelay = map(value, 0, ROTARY_BOUNDARY, 20, 1); // Map to 1ms (fast) to 20ms (slow)
       Serial.print("Pulse speed (delay ms): ");
@@ -662,14 +743,20 @@ void rotary_loop() {
       if (DEBUG_TIMING) {
         DEBUG_PRINTF("DEBUG: Pulse delay changed to: %d ms\n", pulseDelay);
       }
-    } else if (mode == FlowingStripes) {
+    } else
+#endif
+#if ENABLE_FLOWING_STRIPES
+    if (mode == FlowingStripes) {
       stripeSpeed = map(value, 0, ROTARY_BOUNDARY, 20, 1);
       Serial.print("FlowingStripes speed: ");
       Serial.println(stripeSpeed);
       if (DEBUG_TIMING) {
         DEBUG_PRINTF("DEBUG: Stripe speed changed to: %d\n", stripeSpeed);
       }
-    } else if (mode == Rainbow) {
+    } else
+#endif
+#if ENABLE_RAINBOW
+    if (mode == Rainbow) {
       int rainbowDelay = map(value, 0, ROTARY_BOUNDARY, 50, 5);
       Serial.print("Rainbow speed: ");
       Serial.println(rainbowDelay);
@@ -677,6 +764,7 @@ void rotary_loop() {
         DEBUG_PRINTF("DEBUG: Rainbow delay changed to: %d ms\n", rainbowDelay);
       }
     }
+#endif
   }
   if (rotaryEncoder.isEncoderButtonClicked()) {
     rotary_onButtonClick();
